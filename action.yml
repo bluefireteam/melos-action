@@ -305,12 +305,6 @@ runs:
       uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       with:
         sdk: ${{ inputs.dart-version }}
-        # setup-dart >= 1.8.0 registers a `dart analyze` problem matcher
-        # using GITHUB_ACTION_PATH, which inside a composite action points at
-        # this action's checkout, where the matcher file does not exist, and
-        # the step fails (dart-lang/setup-dart#198). Publishing never runs the
-        # analyzer, so the matcher is not needed here.
-        problem-matcher: false
     - name: 'Publish package related to tag to pub.dev'
       if: ${{ inputs.publish == 'true' }}
       # All packages are published when the tag refers to the whole workspace.

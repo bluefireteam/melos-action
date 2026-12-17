@@ -92,9 +92,11 @@ inputs:
     required: false
     default: 'chore(release): Publish packages'
   pr-body:
-    description: 'The body to use for the PR created when `create-pr` is true (default: "Prepared all packages to be released to pub.dev")'
+    description: >-
+      The body to use for the PR created when `create-pr` is true (default: a
+      table with the previous and new version of each updated package)
     required: false
-    default: 'Prepared all packages to be released to pub.dev'
+    default: ''
   close-existing-pr:
     description: >-
       Whether open release PRs previously created by this action should be
@@ -139,6 +141,10 @@ runs:
         git config --global user.email "${{ inputs.git-email }}"
         git config --global user.name "${{ inputs.git-name }}"
       shell: bash
+    - name: 'Store the package versions from before the versioning'
+      if: ${{ inputs.create-pr == 'true' && inputs.pr-body == '' }}
+      run: melos list --json > "$RUNNER_TEMP/melos-previous-packages.json"
+      shell: bash
     - name: 'Run melos version'
       if: ${{ inputs.run-versioning == 'true' }}
       run: melos version --yes --no-git-tag-version ${{ (inputs.include-private == 'true' && '--all') || '' }}
@@ -155,6 +161,30 @@ runs:
       if: ${{ inputs.publish-dry-run == 'true' }}
       run: melos publish -y --dry-run
       shell: bash
+    - name: 'Generate the Pull Request body'
+      id: pr-body
+      if: ${{ inputs.create-pr == 'true' && inputs.pr-body == '' }}
+      # Lists all packages whose version differs from the version they had
+      # before the versioning steps were run.
+      run: |
+        ROWS=$(melos list --json | jq -r --slurpfile previous "$RUNNER_TEMP/melos-previous-packages.json" '
+          ($previous[0] | map({key: .name, value: .version}) | from_entries) as $versions
+          | .[]
+          | select(.version != $versions[.name])
+          | "| \(.name) | \($versions[.name] // "-") | \(.version) |"
+        ')
+        {
+          echo "body<<MELOS_PR_BODY_EOF"
+          if [ -n "$ROWS" ]; then
+            echo "| Package | Previous version | New version |"
+            echo "| ------- | ---------------- | ----------- |"
+            echo "$ROWS"
+          else
+            echo "Prepared all packages to be released to pub.dev"
+          fi
+          echo "MELOS_PR_BODY_EOF"
+        } >> $GITHUB_OUTPUT
+      shell: bash
     - name: 'Create Pull Request with changes'
       id: create-pr
       if: ${{ inputs.create-pr == 'true' }}
@@ -162,7 +192,7 @@ runs:
       with:
         token: ${{ inputs.token }}
         title: ${{ inputs.pr-title }}
-        body: ${{ inputs.pr-body }}
+        body: ${{ inputs.pr-body || steps.pr-body.outputs.body }}
         branch: release-${{github.run_id}}
     - name: 'Close previous release Pull Requests'
       if: ${{ inputs.create-pr == 'true' && inputs.close-existing-pr == 'true' && steps.create-pr.outputs.pull-request-operation == 'created' }}
